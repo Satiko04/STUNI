@@ -1,0 +1,183 @@
+{% extends "base.html" %}
+{% block title %}Caderno — Início{% endblock %}
+
+{% block nav_extra %}
+<button class="btn btn-primary btn-sm" onclick="openModal('modal-add')">+ Adicionar</button>
+{% endblock %}
+
+{% block content %}
+<main>
+  <div class="search-row">
+    <div class="search-wrap">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
+      </svg>
+      <input class="search-input" type="text" id="search-input"
+        placeholder="Buscar por título, anotação ou tag…"
+        value="{{ query }}"
+        oninput="debounceSearch(this.value)">
+    </div>
+  </div>
+
+  <div class="section-header">
+    <h2>
+      {% if active_sid %}
+        {% for s in subjects %}{% if s.id|string == active_sid %}{{ s.name }}{% endif %}{% endfor %}
+      {% elif query %}
+        Resultados para "{{ query }}"
+      {% else %}
+        Todos os materiais
+      {% endif %}
+    </h2>
+    <span class="count-badge">{{ items|length }}</span>
+    {% if active_sid or query %}
+    <a href="/" class="btn btn-ghost btn-sm" style="margin-left:auto">Limpar filtro</a>
+    {% endif %}
+  </div>
+
+  {% if items %}
+  <div class="items-grid">
+    {% for item in items %}
+    {% set ext = item.file.ext if item.file else 'nota' %}
+    <div class="item-card">
+      <a href="/item/{{ item.id }}" style="text-decoration:none; color:inherit;">
+        <div class="card-thumb" style="background:{{ item.subject.color + '18' if item.subject.color else 'var(--bg)' }}">
+          {% if ext == 'pdf' %}📄
+          {% elif ext in ['pptx','ppt'] %}📊
+          {% elif ext in ['png','jpg','jpeg'] %}🖼️
+          {% else %}📝{% endif %}
+          <span class="card-type-badge">{{ ext }}</span>
+        </div>
+        <div class="card-body">
+          <div class="card-subject" style="color:{{ item.subject.color if item.subject.color else 'var(--muted)' }}">
+            {{ item.subject.name if item.subject else '—' }}
+          </div>
+          <div class="card-title">{{ item.title }}</div>
+          {% if item.notes %}
+          <div class="card-notes">{{ item.notes }}</div>
+          {% endif %}
+          {% if item.tags %}
+          <div class="card-tags">
+            {% for tag in item.tags.split(',') %}
+            {% if tag.strip() %}<span class="tag">{{ tag.strip() }}</span>{% endif %}
+            {% endfor %}
+          </div>
+          {% endif %}
+        </div>
+      </a>
+      <div class="card-footer">
+        <span class="card-date">{{ item.created_at[:10] }}</span>
+        <button class="btn btn-danger btn-sm" onclick="deleteItem({{ item.id }})">Excluir</button>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+
+  {% else %}
+  <div class="empty">
+    <div class="icon">{% if query %}🔍{% else %}📂{% endif %}</div>
+    <h3>{% if query %}Nenhum resultado para "{{ query }}"{% else %}Nada aqui ainda{% endif %}</h3>
+    <p>{% if query %}Tente outros termos.{% else %}Adicione um slide ou anotação para começar.{% endif %}</p>
+    {% if not query %}
+    <button class="btn btn-primary" style="margin-top:1rem" onclick="openModal('modal-add')">+ Adicionar material</button>
+    {% endif %}
+  </div>
+  {% endif %}
+</main>
+
+<div class="overlay" id="modal-add">
+  <div class="modal">
+    <h2>Adicionar material</h2>
+    <div class="form-group">
+      <label>Matéria</label>
+      <select id="a-subject">
+        <option value="">Selecione…</option>
+        {% for s in subjects %}
+        <option value="{{ s.id }}">{{ s.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="form-group">
+      <label>Título</label>
+      <input type="text" id="a-title" placeholder="Nome do slide ou anotação">
+    </div>
+    <div class="form-group">
+      <label>Arquivo (PDF, PPTX, imagem — opcional)</label>
+      <div class="drop-zone" id="drop-zone"
+           onclick="document.getElementById('a-file').click()"
+           ondragover="event.preventDefault(); this.classList.add('drag')"
+           ondragleave="this.classList.remove('drag')"
+           ondrop="handleDrop(event)">
+        <div>📎 Clique ou arraste um arquivo aqui</div>
+        <div class="file-name" id="file-label"></div>
+        <input type="file" id="a-file" accept=".pdf,.pptx,.ppt,.png,.jpg,.jpeg"
+               onchange="document.getElementById('file-label').textContent = this.files[0]?.name || ''">
+      </div>
+    </div>
+    <div class="form-group">
+      <label>Anotações</label>
+      <textarea id="a-notes" placeholder="Observações, resumo, pontos importantes…"></textarea>
+    </div>
+    <div class="form-group">
+      <label>Tags (separadas por vírgula)</label>
+      <input type="text" id="a-tags" placeholder="Ex: prova, cap3, importante">
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" onclick="closeModal('modal-add')">Cancelar</button>
+      <button class="btn btn-primary" onclick="addItem()">Salvar</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  function handleDrop(e) {
+    e.preventDefault();
+    document.getElementById('drop-zone').classList.remove('drag');
+    const file = e.dataTransfer.files[0];
+    if (!file) return;
+    const inp = document.getElementById('a-file');
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    inp.files = dt.files;
+    document.getElementById('file-label').textContent = file.name;
+  }
+
+  async function addItem() {
+    const sid   = document.getElementById('a-subject').value;
+    const title = document.getElementById('a-title').value.trim();
+    const file  = document.getElementById('a-file').files[0];
+
+    if (!sid)              { toast('Selecione a matéria', false); return; }
+    if (!title && !file)   { toast('Informe um título ou envie um arquivo', false); return; }
+
+    const fd = new FormData();
+    fd.append('subject_id', sid);
+    fd.append('title', title);
+    fd.append('notes', document.getElementById('a-notes').value);
+    fd.append('tags',  document.getElementById('a-tags').value);
+    if (file) fd.append('file', file);
+
+    const res = await fetch('/api/items', { method: 'POST', body: fd });
+    if (res.ok) { toast('Salvo!'); location.reload(); }
+    else toast('Erro ao salvar', false);
+  }
+
+  async function deleteItem(id) {
+    if (!confirm('Excluir este material?')) return;
+    const res = await fetch(`/api/items/${id}`, { method: 'DELETE' });
+    if (res.ok) { toast('Excluído'); location.reload(); }
+  }
+
+  let _t;
+  function debounceSearch(val) {
+    clearTimeout(_t);
+    _t = setTimeout(() => {
+      const params = new URLSearchParams(window.location.search);
+      if (val) params.set('q', val); else params.delete('q');
+      window.location.search = params.toString();
+    }, 500);
+  }
+</script>
+{% endblock %}
